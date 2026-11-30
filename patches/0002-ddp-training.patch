@@ -1,0 +1,289 @@
+diff --git a/fast_ddpm_main.py b/fast_ddpm_main.py
+index 97e8352..f5b9417 100755
+--- a/fast_ddpm_main.py
++++ b/fast_ddpm_main.py
+@@ -6,6 +6,7 @@ import yaml
+ import sys
+ import os
+ import torch
++import torch.distributed as dist
+ import numpy as np
+ import torch.utils.tensorboard as tb
+ 
+@@ -14,6 +15,20 @@ from runners.diffusion import Diffusion
+ torch.set_printoptions(sci_mode=False)
+ 
+ 
++def setup_distributed():
++    """Start DDP if torchrun launched this process. Do nothing with plain python."""
++    if "LOCAL_RANK" not in os.environ:
++        return
++    local_rank = int(os.environ["LOCAL_RANK"])
++    torch.cuda.set_device(local_rank)
++    dist.init_process_group(backend="nccl")
++
++
++def cleanup_distributed():
++    if dist.is_initialized():
++        dist.destroy_process_group()
++
++
+ def parse_args_and_config():
+     parser = argparse.ArgumentParser(description=globals()["__doc__"])
+ 
+@@ -112,49 +127,56 @@ def parse_args_and_config():
+     tb_path = os.path.join(args.exp, "tensorboard", args.doc)
+ 
+     #   No test No sampling No resume training
++    # with DDP, only rank 0 creates or deletes folders and writes logs
++    is_main = (not dist.is_initialized()) or dist.get_rank() == 0
+     if not args.test and not args.sample:
+-        if not args.resume_training:
+-            if os.path.exists(args.log_path):
+-                overwrite = False
+-                if args.ni:
+-                    overwrite = True
+-                else:
+-                    response = input("Folder already exists. Overwrite? (Y/N)")
+-                    if response.upper() == "Y":
++        if is_main:
++            if not args.resume_training:
++                if os.path.exists(args.log_path):
++                    overwrite = False
++                    if args.ni:
+                         overwrite = True
++                    else:
++                        response = input("Folder already exists. Overwrite? (Y/N)")
++                        if response.upper() == "Y":
++                            overwrite = True
+ 
+-                if overwrite:
+-                    shutil.rmtree(args.log_path)
+-                    shutil.rmtree(tb_path)
+-                    os.makedirs(args.log_path)
+-                    if os.path.exists(tb_path):
++                    if overwrite:
++                        shutil.rmtree(args.log_path)
+                         shutil.rmtree(tb_path)
++                        os.makedirs(args.log_path)
++                        if os.path.exists(tb_path):
++                            shutil.rmtree(tb_path)
++                    else:
++                        print("Folder exists. Program halted.")
++                        sys.exit(1 if dist.is_initialized() else 0)
+                 else:
+-                    print("Folder exists. Program halted.")
+-                    sys.exit(0)
+-            else:
+-                os.makedirs(args.log_path)
++                    os.makedirs(args.log_path)
+ 
+-            with open(os.path.join(args.log_path, "config.yml"), "w") as f:
+-                yaml.dump(new_config, f, default_flow_style=False)
++                with open(os.path.join(args.log_path, "config.yml"), "w") as f:
++                    yaml.dump(new_config, f, default_flow_style=False)
+ 
+-        new_config.tb_logger = tb.SummaryWriter(log_dir=tb_path)
+-        # setup logger
+-        level = getattr(logging, args.verbose.upper(), None)
+-        if not isinstance(level, int):
+-            raise ValueError("level {} not supported".format(args.verbose))
++        if dist.is_initialized():
++            dist.barrier()   # wait until rank 0 has prepared the run folder
+ 
+-        handler1 = logging.StreamHandler()
+-        handler2 = logging.FileHandler(os.path.join(args.log_path, "stdout.txt"))
+-        formatter = logging.Formatter(
+-            "%(levelname)s - %(filename)s - %(asctime)s - %(message)s"
+-        )
+-        handler1.setFormatter(formatter)
+-        handler2.setFormatter(formatter)
+-        logger = logging.getLogger()
+-        logger.addHandler(handler1)
+-        logger.addHandler(handler2)
+-        logger.setLevel(level)
++        new_config.tb_logger = tb.SummaryWriter(log_dir=tb_path) if is_main else None
++        if is_main:
++            # setup logger
++            level = getattr(logging, args.verbose.upper(), None)
++            if not isinstance(level, int):
++                raise ValueError("level {} not supported".format(args.verbose))
++
++            handler1 = logging.StreamHandler()
++            handler2 = logging.FileHandler(os.path.join(args.log_path, "stdout.txt"))
++            formatter = logging.Formatter(
++                "%(levelname)s - %(filename)s - %(asctime)s - %(message)s"
++            )
++            handler1.setFormatter(formatter)
++            handler2.setFormatter(formatter)
++            logger = logging.getLogger()
++            logger.addHandler(handler1)
++            logger.addHandler(handler2)
++            logger.setLevel(level)
+ 
+     else:
+         level = getattr(logging, args.verbose.upper(), None)
+@@ -207,10 +229,13 @@ def parse_args_and_config():
+     new_config.device = device
+ 
+     # set random seed
+-    torch.manual_seed(args.seed)
+-    np.random.seed(args.seed)
++    # each rank needs its own noise and time steps; args.seed stays the same everywhere for the data sampler
++    rank = dist.get_rank() if dist.is_initialized() else 0
++    seed = args.seed + rank
++    torch.manual_seed(seed)
++    np.random.seed(seed)
+     if torch.cuda.is_available():
+-        torch.cuda.manual_seed_all(args.seed)
++        torch.cuda.manual_seed_all(seed)
+ 
+     torch.backends.cudnn.benchmark = True
+ 
+@@ -229,12 +254,15 @@ def dict2namespace(config):
+ 
+ 
+ def main():
++    setup_distributed()   # before anything uses the GPU or touches folders
+     args, config = parse_args_and_config()
+     logging.info("Writing log file to {}".format(args.log_path))
+     logging.info("Exp instance id = {}".format(os.getpid()))
+     logging.info("Exp comment = {}".format(args.comment))
+ 
+     try:
++        if dist.is_initialized() and (args.sample or args.test or args.dataset not in ('LDFDCT', 'BRATS')):
++            raise Exception("torchrun (DDP) is only supported for LDFDCT and BRATS training.")
+         runner = Diffusion(args, config)
+         if args.sample:
+             if args.dataset=='PMUB':
+@@ -254,7 +282,9 @@ def main():
+                 raise Exception("This script only supports LDFDCT, BRATS and PMUB as training dataset. Feel free to add your own.")
+     except Exception:
+         logging.error(traceback.format_exc())
++        return 1   # report the failure, so torchrun stops the other ranks and job scripts see it
+ 
++    cleanup_distributed()
+     return 0
+ 
+ 
+diff --git a/models/ema.py b/models/ema.py
+index 141a061..da5d95d 100755
+--- a/models/ema.py
++++ b/models/ema.py
+@@ -13,14 +13,14 @@ class EMAHelper(object):
+         self.shadow = {}
+ 
+     def register(self, module):
+-        if isinstance(module, nn.DataParallel):
++        if isinstance(module, (nn.DataParallel, nn.parallel.DistributedDataParallel)):
+             module = module.module
+         for name, param in module.named_parameters():
+             if param.requires_grad:
+                 self.shadow[name] = param.data.clone()
+ 
+     def update(self, module):
+-        if isinstance(module, nn.DataParallel):
++        if isinstance(module, (nn.DataParallel, nn.parallel.DistributedDataParallel)):
+             module = module.module
+         for name, param in module.named_parameters():
+             if param.requires_grad:
+@@ -28,7 +28,7 @@ class EMAHelper(object):
+                     1. - self.mu) * param.data + self.mu * self.shadow[name].data
+ 
+     def ema(self, module):
+-        if isinstance(module, nn.DataParallel):
++        if isinstance(module, (nn.DataParallel, nn.parallel.DistributedDataParallel)):
+             module = module.module
+         for name, param in module.named_parameters():
+             if param.requires_grad:
+diff --git a/runners/diffusion.py b/runners/diffusion.py
+index 37419b6..8c59ee6 100755
+--- a/runners/diffusion.py
++++ b/runners/diffusion.py
+@@ -9,6 +9,9 @@ import math
+ import tqdm
+ import torch
+ import torch.utils.data as data
++import torch.distributed as dist
++from torch.nn.parallel import DistributedDataParallel as DDP
++from torch.utils.data.distributed import DistributedSampler
+ 
+ from models.diffusion import Model
+ from models.ema import EMAHelper
+@@ -150,16 +153,30 @@ class Diffusion(object):
+             print('Start training your Fast-DDPM model on BRATS dataset.')
+         print('The scheduler sampling type is {}. The number of involved time steps is {} out of 1000.'.format(self.args.scheduler_type, self.args.timesteps))
+         
++        # under torchrun each process trains on its own share of the data (DDP)
++        distributed = dist.is_initialized()
++        is_main = (not distributed) or dist.get_rank() == 0
++        world = dist.get_world_size() if distributed else 1
++        total_batch = config.training.batch_size   # the TOTAL batch over all processes
++        assert total_batch % world == 0, "total batch must divide evenly over the processes"
++        # the sampler seed must be the same on every rank
++        sampler = DistributedSampler(dataset, shuffle=True, seed=args.seed) if distributed else None
++
+         train_loader = data.DataLoader(
+             dataset,
+-            batch_size=config.training.batch_size,
+-            shuffle=True,
++            batch_size=total_batch // world,
++            shuffle=(sampler is None),
++            sampler=sampler,
+             num_workers=config.data.num_workers,
+             pin_memory=True)
+ 
+         model = Model(config)
+         model = model.to(self.device)
+-        model = torch.nn.DataParallel(model)
++        if distributed:
++            local_rank = int(os.environ["LOCAL_RANK"])
++            model = DDP(model, device_ids=[local_rank])
++        else:
++            model = torch.nn.DataParallel(model)
+ 
+         optimizer = get_optimizer(self.config, model.parameters())
+ 
+@@ -171,7 +188,8 @@ class Diffusion(object):
+ 
+         start_epoch, step = 0, 0
+         if self.args.resume_training:
+-            states = torch.load(os.path.join(self.args.log_path, "ckpt.pth"))
++            # load into main memory first, so that the ranks do not all load onto GPU 0
++            states = torch.load(os.path.join(self.args.log_path, "ckpt.pth"), map_location="cpu")
+             model.load_state_dict(states[0])
+ 
+             states[1]["param_groups"][0]["eps"] = self.config.optim.eps
+@@ -179,9 +197,12 @@ class Diffusion(object):
+             start_epoch = states[2]
+             step = states[3]
+             if self.config.model.ema:
+-                ema_helper.load_state_dict(states[4])
++                # EMA keeps tensors where they are, so move them to this process's device
++                ema_helper.load_state_dict({k: v.to(self.device) for k, v in states[4].items()})
+ 
+         for epoch in range(start_epoch, self.config.training.n_epochs):
++            if distributed:
++                sampler.set_epoch(epoch)   # a new shuffle every epoch
+             for i, x in enumerate(train_loader):
+                 n = x['LD'].size(0)
+                 model.train()
+@@ -219,7 +240,8 @@ class Diffusion(object):
+ 
+                 loss = loss_registry[config.model.type](model, x_img, x_gt, t, e, b)
+ 
+-                tb_logger.add_scalar("loss", loss, global_step=step)
++                if is_main:   # with DDP this is the loss on rank 0's share of the batch
++                    tb_logger.add_scalar("loss", loss, global_step=step)
+ 
+                 logging.info(
+                     f"step: {step}, loss: {loss.item()}"
+@@ -242,7 +264,7 @@ class Diffusion(object):
+                 max_steps = getattr(self.args, "max_steps", 0)
+                 at_end = bool(max_steps) and step >= max_steps
+                 first = step == 1 and not getattr(self.args, "no_first_ckpt", False)
+-                if step % self.config.training.snapshot_freq == 0 or first or at_end:
++                if is_main and (step % self.config.training.snapshot_freq == 0 or first or at_end):
+                     states = [
+                         model.state_dict(),
+                         optimizer.state_dict(),
