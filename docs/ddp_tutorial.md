@@ -7,9 +7,10 @@ A first start on multi-GPU computing on Easley:
 - **Step 3:** see how the training images are split between the GPUs.
 - **Step 4:** add DDP to Fast-DDPM's training code (a patch), then check it on GPUs.
 
-**Where it stands:** steps 1 to 3 have run on Easley. The step 4 patch has been tested **on CPUs only**, and no
-DDP training or DDP speed measurement has been done yet (section 8). Background on `torchrun`, `DataParallel`
-and DDP is in [multi_gpu_background.md](multi_gpu_background.md).
+**Where it stands:** steps 1 to 3 have run on Easley, and the real model's DDP gradient passed its check on 2
+L40S. The step 4 **training patch** has been tested **on CPUs only**, and no DDP training or DDP speed
+measurement has been done yet (section 8). Background on `torchrun`, `DataParallel` and DDP is in
+[multi_gpu_background.md](multi_gpu_background.md).
 
 ## 0. Where your job runs: partition, node, GPU
 
@@ -498,7 +499,41 @@ DDP removed on purpose gave `CHECK`.
 **This check does not run the patched training loop.** It uses the real model, loss and image loader but sets up
 DDP itself. It says nothing about the sampler, seeds, weight updates, EMA, checkpoints or speed.
 
-**GPU result: not available yet.**
+### 7.1 Result on 2 L40S
+Job 1470943 on `easley055`, PyTorch 2.2.2, batch 8, the authors' weights; it ran for 53 s. Images (positions in
+the training set): 0, 1651, 3302, 4953, 6604, 8255, 9906, 11557. Time steps: 99, 899, 299, 699, 499, 199, 799,
+999.
+
+**A: default precision, as in training (TF32 on for convolutions)**
+
+| Compared with 1 GPU, full batch | Overall | Worst sizeable tensor |
+|---|---|---|
+| 1) the same run again | 6.8e-09 | 3.9e-07 |
+| 2) 1 GPU, two halves of 4 | 3.9e-03 | 1.5e-02 |
+| 3) DDP, 4 + 4 | 3.9e-03 | 1.5e-02 |
+| 4) DDP, 6 + 2 (wrong on purpose) | 2.8e-01 | 4.5e-01 |
+
+**B: full 32-bit (TF32 off)**
+
+| Compared with 1 GPU, full batch | Overall | Worst sizeable tensor |
+|---|---|---|
+| 1) the same run again | 4.3e-08 | 5.9e-06 |
+| 2) 1 GPU, two halves of 4 | 1.3e-05 | 4.5e-05 |
+| 3) DDP, 4 + 4 | 1.3e-05 | 4.5e-05 |
+| 4) DDP, 6 + 2 (wrong on purpose) | 2.8e-01 | 4.5e-01 |
+
+Both settings gave `PASS`, both ranks had the same total gradient size, and peak GPU memory on rank 0 was
+22.8 GiB (this check has no optimizer or EMA, so do not compare it with training memory).
+
+**How to read it:**
+- **DDP matched the two-halves run** to the two digits shown, in both settings. At this precision, DDP added no
+  difference beyond that of splitting the batch.
+- In A, rows 2 and 3 differ from the full batch by about **0.39%** of the gradient's size. This appears **without
+  DDP** too (row 2). Turning TF32 off made it about 300 times smaller (computed), so it comes from the lower
+  precision when the batch is split. Whether it affects image quality has **not** been tested.
+- Row 4 is about 72 times row 3 in A, and about 20,000 times in B (computed): the check can spot a wrong
+  weighting.
+- This is one set of 8 images, one set of weights, noise and time steps, on one node.
 
 ## 8. Status and limits
 
@@ -512,14 +547,14 @@ DDP itself. It says nothing about the sampler, seeds, weight updates, EMA, check
 | Step 3, login node | **run**, from a copy outside the repo with the same code; output matched the Mac |
 | Step 4: separate patched copy on Easley | **made**; fingerprints match |
 | Step 4: patched training code | tested on CPUs only |
-| GPU check 1: real-model gradient | submitted (job 1470943); **no result yet** |
+| GPU check 1: real-model gradient, 2 L40S | **passed** (job 1470943, section 7.1) |
 | GPU check 2: score a checkpoint saved by DDP | not run |
 | GPU check 3: save and resume on GPUs | not run |
 | DDP speed | not measured |
 | 3 or more GPUs, H100, more than one node | not run with these scripts |
 
 - Step 2 uses a **tiny model with 64-bit numbers**. It does not show that Fast-DDPM is correct under DDP.
-- **Next:** GPU checks 1 to 3, then time DDP against 2-GPU `DataParallel` with `cudnn.benchmark` off:
+- **Next:** GPU checks 2 and 3, then time DDP against 2-GPU `DataParallel` with `cudnn.benchmark` off:
   **0.501 s/step** on L40S (batch 12) and **0.268 s/step** on H100 (batch 16). The code still turns
   `cudnn.benchmark` on, so DDP needs to be timed with it both on and off
   ([multi_gpu_results.md](multi_gpu_results.md)).
