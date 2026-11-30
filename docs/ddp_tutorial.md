@@ -1,12 +1,15 @@
-# DDP tutorial, steps 1 and 2
+# DDP tutorial: from two GPUs to DDP training code
 
 A first start on multi-GPU computing on Easley:
 - **Step 1:** two GPUs, one process each, that exchange data.
 - **How to check** that a job really used 2 GPUs and not 1.
 - **Step 2:** check that DDP on 2 GPUs computes the same gradient as one batch without DDP.
+- **Step 3:** see how the training images are split between the GPUs.
+- **Step 4:** add DDP to Fast-DDPM's training code (a patch), then check it on GPUs.
 
-Neither step trains Fast-DDPM or measures speed. Background on `torchrun`, `DataParallel` and DDP is in
-[multi_gpu_background.md](multi_gpu_background.md).
+**Where it stands:** steps 1 to 3 have run on Easley. The step 4 patch has been tested **on CPUs only**, and no
+DDP training or DDP speed measurement has been done yet (section 8). Background on `torchrun`, `DataParallel`
+and DDP is in [multi_gpu_background.md](multi_gpu_background.md).
 
 ## 0. Where your job runs: partition, node, GPU
 
@@ -55,9 +58,13 @@ so one computer can belong to several partitions.
 | GPU check, [scripts/verify_gpus.py](../scripts/verify_gpus.py) | `~/ECE_551_problems_ML/scripts/verify_gpus.py` |
 | GPU check job, [slurm/verify_gpus.sh](../slurm/verify_gpus.sh) | `~/ECE_551_problems_ML/slurm/verify_gpus.sh` |
 | Step 2 script, [scripts/toy_grad_check.py](../scripts/toy_grad_check.py) | `~/ECE_551_problems_ML/scripts/toy_grad_check.py` |
+| Step 3 script, [scripts/sampler_check.py](../scripts/sampler_check.py) | `~/ECE_551_problems_ML/scripts/sampler_check.py` |
+| Step 4 patches, [0001](../patches/0001-training-controls.patch) and [0002](../patches/0002-ddp-training.patch) | `~/ECE_551_problems_ML/patches/` |
+| GPU check 1, [script](../scripts/ddp_grad_check_fastddpm.py) and [job](../slurm/ddp_grad_check.sh) | `~/ECE_551_problems_ML/scripts/` and `slurm/` |
+| The patched copy of Fast-DDPM (you make it in section 6.2) | `~/fast-ddpm-ddp` |
 
 The commands for steps 1 and 2 use full paths, so you can submit them from any folder. If you keep a script
-somewhere else, change the path in the command. Output files go to your home folder.
+somewhere else, change the path in the command. Their output files go to your home folder.
 
 ```bash
 cd ~/ECE_551_problems_ML && git pull
@@ -298,23 +305,221 @@ detect a wrong gradient.
 | A loss averaged over images | yes: `sg_noise_estimation_loss` sums over each image's pixels, then averages over the batch (upstream code) |
 | Normalization within each image | yes: GroupNorm |
 | No random dropout | yes: `dropout: 0.0` in `ldfd_linear.yml` |
-| Equal image counts per rank | to come: `DistributedSampler` |
+| Equal image counts per rank | yes: `DistributedSampler` (step 3) |
 
-## 5. Status and limits
+## 5. Step 3: who gets which images?
+With DDP every process has its **own data loader**. `DistributedSampler` gives each rank its own share of the
+data. This step looks only at image numbers, so it **runs on the login node: no GPU, no Slurm job**.
+
+```bash
+conda activate fastddpm && python ~/ECE_551_problems_ML/scripts/sampler_check.py
+```
+
+**Output on Easley:**
+
+```text
+drop_last=False: rank 0 gets 6606, rank 1 gets 6606 | images used twice: 1 | images left out: 0
+   image 3002: in rank 0: True, in rank 1: True
+drop_last=True: rank 0 gets 6605, rank 1 gets 6605 | images used twice: 0 | images left out: 1
+WITHOUT set_epoch: epoch 2 has the same order as epoch 1: True
+WITH set_epoch   : epoch 2 has the same order as epoch 1: False
+WITH set_epoch   : rank 0 images it had in both epochs: 3300 of 6606
+```
+
+**What it shows**, for 13,211 images on 2 ranks:
+- **Each epoch is the whole dataset**, split between the ranks. It is not divided across epochs.
+- 13,211 is odd. By default (`drop_last=False`) one image is **repeated in the same epoch** so both ranks get
+  6,606. With `drop_last=True` each gets 6,605 and one image is skipped that epoch. Either way the counts are
+  **equal**, which step 2 showed is needed.
+- **Without `set_epoch`**, every epoch has the same order and each rank keeps the same images.
+- **With `set_epoch(epoch)`**, the order and each rank's share change. Some images stay with a rank by chance.
+
+With the default, 2 L40S at total batch 12 means 6 images per GPU and 1,101 steps per epoch. 2 H100 at total
+batch 16 means 8 per GPU and 826 steps, with a last batch of 6 on **both** GPUs (computed).
+
+**The sampler's seed must be the same on every rank.** The ranks then shuffle the same way and take different
+positions. A comparison on a Mac with the same sampler:
+
+| Sampler seeds of rank 0 and rank 1 | Images on both ranks | Images on neither rank |
+|---|---|---|
+| same: 1000, 1000 | 1 (the expected repeat) | 0 |
+| different: 1000, 1001 | 3,341 | 3,340 |
+
+With different seeds, about a quarter of the images would be skipped in that epoch, with no error.
+
+## 6. Step 4: DDP in Fast-DDPM's training code
+[patches/0002-ddp-training.patch](../patches/0002-ddp-training.patch) goes **on top of patch 0001**. One code
+base then works both ways:
+- **plain `python`:** `DataParallel`, as before;
+- **`torchrun`:** DDP, one process per GPU. Only LDFDCT and BRATS **training** (`sg_train`) is supported;
+  sampling, testing and PMUB stop with an error.
+
+### 6.1 Words used in the code
+
+| Name | Meaning |
+|---|---|
+| `distributed` | `True` when DDP has been started |
+| `rank` | this process's number in the whole job |
+| `local_rank` | its number on its node; picks the GPU |
+| `world` | how many processes there are (1 with plain `python`) |
+| `total_batch` | the batch size in the config: the **total** per training step |
+| `sampler` | gives this rank its share of the images (`None` with plain `python`) |
+| `args.seed` | the base seed; **same** on every rank, used by the sampler |
+| `seed` | `args.seed + rank`; **different** on every rank, used for noise and time steps |
+| `is_main` | `True` with plain `python` or on rank 0; the process in charge of files and logs |
+| `self.device` | where this process's tensors go (its current GPU) |
+
+### 6.2 What the patch changes
+
+**Training loop** (`runners/diffusion.py`):
+
+```python
+sampler = DistributedSampler(dataset, shuffle=True, seed=args.seed) if distributed else None
+train_loader = data.DataLoader(dataset, batch_size=total_batch // world,   # images per PROCESS
+                               shuffle=(sampler is None), sampler=sampler, ...)
+model = DDP(model, device_ids=[local_rank])        # with plain python: DataParallel, as before
+...
+sampler.set_epoch(epoch)                           # at the start of every epoch, with DDP
+```
+
+**Saving and resuming:** only `is_main` saves. The EMA helper (`models/ema.py`) now looks inside DDP as well as
+`DataParallel`, so its saved names stay the same. On resume, the checkpoint loads into main memory
+(`map_location="cpu"`), so the ranks do not all load onto GPU 0, and the EMA tensors are then moved to
+`self.device`.
+
+**Startup and errors** (`fast_ddpm_main.py`):
+
+| Change | Why |
+|---|---|
+| when `torchrun` set `LOCAL_RANK`: `torch.cuda.set_device(local_rank)`, then `init_process_group("nccl")` | each process needs its own GPU, **before** anything uses the GPU or touches folders |
+| `seed = args.seed + rank` for the torch, NumPy and CUDA seeds | with one seed, every rank would draw the same noise and time steps |
+| only `is_main` makes or deletes run folders and writes `config.yml`, `stdout.txt` and TensorBoard; the others wait at `dist.barrier()` | processes must not delete or write over the same files |
+| after an error, `main` returns 1; DDP is shut down only after success | before, a crash returned 0, so `torchrun` could take it for success and leave other ranks waiting |
+
+With 2 ranks, the loss in `stdout.txt` is the loss on **rank 0's share** of the batch only. DDP still averages
+both ranks' gradients. Random draws also differ from a 1-GPU run, so the two will not log the same numbers.
+
+### 6.3 Make a separate patched copy on Easley
+Keep `~/ECE_551_problems_ML/fast-ddpm` as it is: the other job scripts use it.
+
+```bash
+cd ~/ECE_551_problems_ML && git pull
+```
+
+```bash
+git clone git@github.com:carrilloluis25/Fast-DDPM.git ~/fast-ddpm-ddp && cd ~/fast-ddpm-ddp && git checkout 1bff043
+```
+
+A `detached HEAD` message is normal. Apply both patches, in this order:
+
+```bash
+cd ~/fast-ddpm-ddp && git apply ~/ECE_551_problems_ML/patches/0001-training-controls.patch && git apply ~/ECE_551_problems_ML/patches/0002-ddp-training.patch && echo "both patches applied"
+```
+
+Check the patched files:
+
+```bash
+cd ~/fast-ddpm-ddp && git hash-object fast_ddpm_main.py runners/diffusion.py models/ema.py | cut -c1-7
+```
+
+Expected (and seen on Easley):
+
+```text
+f5b9417
+8c59ee6
+da5d95d
+```
+
+A fresh clone has no `ldfd_smoke_test.yml` or `ldfd_train_smoke.yml`. If you already made them in the original
+folder, copy them:
+
+```bash
+cp ~/ECE_551_problems_ML/fast-ddpm/configs/ldfd_smoke_test.yml ~/ECE_551_problems_ML/fast-ddpm/configs/ldfd_train_smoke.yml ~/fast-ddpm-ddp/configs/
+```
+
+### 6.4 Careful: a fresh run can delete an old one
+In this code, `--ni` works **opposite to its help text**:
+
+| Command | A fresh start when the `--doc` folder already exists |
+|---|---|
+| without `--ni`, as the job scripts run | **deletes it and starts over, without asking** |
+| with `--ni` | asks first |
+
+The patch keeps this original behaviour. Both code folders can use the same results folder on scratch, so use a
+**new `--doc` name** for every fresh run, or `--resume_training` to continue one.
+
+### 6.5 What was tested on CPUs
+The real startup and training code ran on a Mac with a **very small model, 12 made-up images**, a CPU
+communication method in place of NCCL, stand-ins for some Python packages and a newer PyTorch than Easley's.
+
+| Check | Result |
+|---|---|
+| 2 DDP processes, total batch 4 | 2 images each; different images and noise; the first 3 steps covered all 12 images once |
+| Model copies | matching weight totals at every checked step |
+| Files | 1 checkpoint and 1 log; model names start with `module.`, EMA names do not, as before |
+| Resume | both ranks restored a matching weight total; resuming also worked between DDP and plain `python`, both ways |
+| Plain `python`, before and after patch 0002, same seed, 3 steps | same inputs, final weights and EMA |
+| Forced error on rank 1 | reported failure and stopped in 4 s; no test processes left |
+| Forced error with plain `python` | exit code 1 |
+| Full-size model, one random input, no DDP | every weight tensor got a gradient |
+
+**CPU tests cannot show** that GPUs and NCCL work, or that a resumed checkpoint is moved to each GPU correctly.
+
+## 7. GPU check 1: the real model's gradient
+Does DDP on 2 GPUs get the same gradient as 1 GPU, for the **real** Fast-DDPM model? Both get the same weights
+(the authors' checkpoint), 8 training images, noise and time steps. Nothing is trained or saved.
+
+```bash
+cd ~/ECE_551_problems_ML/slurm && sbatch ddp_grad_check.sh
+```
+
+```bash
+cd ~/ECE_551_problems_ML/slurm && cat "$(ls -t ddp-grad-*.out | head -1)"
+```
+
+The job runs the code in `~/fast-ddpm-ddp`. If it runs out of GPU memory, use
+`BATCH=4 sbatch ddp_grad_check.sh`. Each row is compared with **1 GPU doing all 8 images at once**:
+
+| Row | Comparison | What it tells us |
+|---|---|---|
+| 1 | the same run again | how much a repeat varies |
+| 2 | 1 GPU, two halves of 4 | the effect of splitting the calculation, without DDP |
+| 3 | DDP, 4 + 4 images | **the setup being checked** |
+| 4 | DDP, 6 + 2 images | wrong on purpose: shows the check can spot a wrong weighting |
+
+It runs twice, with training's default precision (TF32 on for convolutions) and with TF32 off. **Pass rule
+(chosen for this check):** both ranks have the same total gradient size; row 3 is at most 3 times the larger of
+rows 1 and 2, plus 0.000001; and row 4 is at least 10 times row 3. `CHECK` means the numbers need a closer look,
+not necessarily that there is a bug.
+
+In a CPU test with a tiny model, the correct script gave `PASS` (row 3: 1.1e-06, row 4: 1.3e-01), and a copy with
+DDP removed on purpose gave `CHECK`.
+
+**This check does not run the patched training loop.** It uses the real model, loss and image loader but sets up
+DDP itself. It says nothing about the sampler, seeds, weight updates, EMA, checkpoints or speed.
+
+**GPU result: not available yet.**
+
+## 8. Status and limits
 
 | Item | Status |
 |---|---|
 | Step 1, 2 L40S on one node | **run**, from a copy of the script outside the repo |
 | Step 2, 2 L40S on one node | **run** (job 1470665), from a copy outside the repo |
-| The repo copies of both scripts | **not yet run on Easley**; the step 2 copy gave the expected results in a CPU test |
+| The repo copies of the step 1 and step 2 scripts | **not yet run on Easley**; the step 2 copy gave the expected results in a CPU test |
 | `verify_gpus.sh` from the repo, 2 and 1 L40S | **run** (jobs 1470694 and 1470695, `easley056`); both gave the expected verdict |
 | `verify_gpus.sh` `SHARING` and `UNCLEAR` verdicts | seen only in a CPU test with a stand-in for the GPU driver |
+| Step 3, login node | **run**, from a copy outside the repo with the same code; output matched the Mac |
+| Step 4: separate patched copy on Easley | **made**; fingerprints match |
+| Step 4: patched training code | tested on CPUs only |
+| GPU check 1: real-model gradient | submitted (job 1470943); **no result yet** |
+| GPU check 2: score a checkpoint saved by DDP | not run |
+| GPU check 3: save and resume on GPUs | not run |
+| DDP speed | not measured |
 | 3 or more GPUs, H100, more than one node | not run with these scripts |
 
-- Step 2 uses a **tiny model with 64-bit numbers**. It does not show that Fast-DDPM is correct under DDP. Fast-DDPM
-  trains with 32-bit numbers, so its check will need a looser limit.
-- Training also needs **different noise on each rank**. Step 2 shares one seed only so that every rank builds the
-  same test data.
-- No speed has been measured under DDP.
-
-**Next, step 3:** check how `DistributedSampler` splits the dataset between ranks.
+- Step 2 uses a **tiny model with 64-bit numbers**. It does not show that Fast-DDPM is correct under DDP.
+- **Next:** GPU checks 1 to 3, then time DDP against 2-GPU `DataParallel` with `cudnn.benchmark` off:
+  **0.501 s/step** on L40S (batch 12) and **0.268 s/step** on H100 (batch 16). The code still turns
+  `cudnn.benchmark` on, so DDP needs to be timed with it both on and off
+  ([multi_gpu_results.md](multi_gpu_results.md)).
