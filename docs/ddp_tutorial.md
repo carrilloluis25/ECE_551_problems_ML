@@ -161,6 +161,46 @@ head -50 verify-gpus-*.out
 `VERDICT: SHARING` means several processes are on one card. `VERDICT: UNCLEAR` means the check could not match
 a process to exactly one card; it prints the driver's list so you can look.
 
+**Real output, 2 GPUs** (job 1470694; `torchrun` warning lines left out):
+
+```text
+== 1. what Slurm gave job 1470694 ==
+partition I asked for     : l40s
+nodes in that partition   : easley[055-057]
+node(s) Slurm gave my job : easley056  (count: 1)
+this script is running on : easley056
+CUDA_VISIBLE_DEVICES      : 0,1
+== 2. GPUs this job can see ==
+GPU 0: NVIDIA L40S (UUID: GPU-b620f9a4-cd68-a19f-1bbc-8fa15fc9b247)
+GPU 1: NVIDIA L40S (UUID: GPU-00da631b-b8c1-825f-f877-abe0af77af13)
+== 3. which GPU each process uses (2 process(es) started) ==
+rank 0 local_rank 0 node easley056 pid 1606248 -> GPU-b620f9a4-cd68-a19f-1bbc-8fa15fc9b247
+rank 1 local_rank 1 node easley056 pid 1606249 -> GPU-00da631b-b8c1-825f-f877-abe0af77af13
+VERDICT: 2 process(es) on 2 different GPU(s), 1 node
+```
+
+**Real output, 1 GPU** (job 1470695):
+
+```text
+== 1. what Slurm gave job 1470695 ==
+partition I asked for     : l40s
+nodes in that partition   : easley[055-057]
+node(s) Slurm gave my job : easley056  (count: 1)
+this script is running on : easley056
+CUDA_VISIBLE_DEVICES      : 0
+== 2. GPUs this job can see ==
+GPU 0: NVIDIA L40S (UUID: GPU-b620f9a4-cd68-a19f-1bbc-8fa15fc9b247)
+== 3. which GPU each process uses (1 process(es) started) ==
+rank 0 local_rank 0 node easley056 pid 1606711 -> GPU-b620f9a4-cd68-a19f-1bbc-8fa15fc9b247
+VERDICT: 1 process(es) on 1 different GPU(s), 1 node
+```
+
+**How to read the pair:**
+- Both ran on the same node, so **the node name says nothing about the number of GPUs**.
+- The 2-GPU job has two UUIDs, and each rank is on a different one. The 1-GPU job has one.
+- The 1-GPU job got the card `b620f9a4`, which the 2-GPU job also had. A node's cards are handed out again to
+  later jobs.
+
 ### 3.2 What Slurm gave the job
 After a job ends, put its ID in place of `JOBID`:
 
@@ -267,8 +307,9 @@ detect a wrong gradient.
 | Step 1, 2 L40S on one node | **run**, from a copy of the script outside the repo |
 | Step 2, 2 L40S on one node | **run** (job 1470665), from a copy outside the repo |
 | The repo copies of both scripts | **not yet run on Easley**; the step 2 copy gave the expected results in a CPU test |
-| `verify_gpus.sh` | **not yet run on Easley**; its logic was tested on a CPU with a stand-in for the GPU driver |
-| Other GPU counts, H100, more than one node | not run |
+| `verify_gpus.sh` from the repo, 2 and 1 L40S | **run** (jobs 1470694 and 1470695, `easley056`); both gave the expected verdict |
+| `verify_gpus.sh` `SHARING` and `UNCLEAR` verdicts | seen only in a CPU test with a stand-in for the GPU driver |
+| 3 or more GPUs, H100, more than one node | not run with these scripts |
 
 - Step 2 uses a **tiny model with 64-bit numbers**. It does not show that Fast-DDPM is correct under DDP. Fast-DDPM
   trains with 32-bit numbers, so its check will need a looser limit.
