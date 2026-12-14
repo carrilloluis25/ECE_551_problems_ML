@@ -9,9 +9,9 @@ A first start on multi-GPU computing on Easley:
 - **Step 5:** time it.
 - **Step 6:** train for real and compare with the 1-GPU baseline.
 
-**Where it stands:** steps 1 to 5 have run on Easley. The patched training code passed its GPU checks, and on
-2 GPUs it trains 1.88x (L40S) and 1.79x (H100) faster than on 1. Step 6 is written and **not yet run**, so
-whether the DDP model learns as well as the 1-GPU one is still open (section 11). Background on `torchrun`,
+**Where it stands:** steps 1 to 6 have run on Easley. On 2 GPUs, DDP trains 1.88x (L40S) and 1.79x (H100)
+faster than on 1. After 100,000 steps on 2 H100 the DDP model scored 32.02 dB against the 1-GPU baseline's
+32.49 dB, with one run of each (section 10.1). Background on `torchrun`,
 `DataParallel` and DDP is in [multi_gpu_background.md](multi_gpu_background.md).
 
 ## 0. Where your job runs: partition, node, GPU
@@ -611,7 +611,7 @@ cd ~/ECE_551_problems_ML/slurm && grep -h RESULT ddp-bench-*.out
 times are with the setting on. Each is one run. Memory, the setting-off times and the limits are in
 [multi_gpu_results.md](multi_gpu_results.md), section 6.
 
-## 10. Step 6: train for real and compare (not yet run)
+## 10. Step 6: train for real and compare
 [slurm/ddp_train.sh](../slurm/ddp_train.sh) trains with DDP on 2 H100 the same way as the 1-GPU baseline:
 
 | Same as the baseline | Different |
@@ -638,10 +638,29 @@ cd ~/ECE_551_problems_ML/slurm && cat eval_ddp_bs16_lr2e-5.csv
 - **Loss:** the job ends with a table of the average loss in ten blocks of steps, baseline next to DDP. Look for
   both columns falling together. With DDP the log holds rank 0's 8 images of each step only, so single steps
   and short stretches are noisier.
-- **Scores:** the baseline had PSNR 21.30 and SSIM 0.505 at step 25,000, and 32.49 and 0.814 at step 100,000.
-  There is one baseline run, so a small gap does not show that one method is better.
 - **To go on to 100,000:** `TOTAL=100000 sbatch ddp_train.sh` resumes the same run. Then score with
-  `CKPTS="50000 75000 100000"`.
+  `--export="ALL,DOC=ddp_bs16_lr2e-5,CKPTS=50000 75000 100000,STRIDE=10"`.
+
+### 10.1 Result to 100,000 steps
+**Loss, first 25,000 steps:** the DDP block averages were between 3% below and 4% above the baseline's.
+
+**Scores** on the 355-image test subset
+([eval_ddp_bs16_lr2e-5.csv](results/eval_ddp_bs16_lr2e-5.csv)):
+
+| Step | 1 GPU baseline (PSNR / SSIM) | DDP, 2 H100 (PSNR / SSIM) | PSNR difference |
+|---|---|---|---|
+| 25,000 | 21.30 / 0.505 | 20.22 / 0.483 | -1.08 dB |
+| 50,000 | 24.22 / 0.607 | 22.98 / 0.577 | -1.24 dB |
+| 75,000 | 28.39 / 0.719 | 27.89 / 0.709 | -0.50 dB |
+| 100,000 | 32.49 / 0.814 | 32.02 / 0.804 | -0.46 dB |
+
+- **DDP follows the baseline's curve, a little behind at all four points.** The gap went from about 1.2 dB at
+  50,000 steps to about 0.5 dB at 75,000 and 100,000.
+- **In steps,** 0.46 dB is about 3,000 steps of the baseline's progress at that stage (computed).
+- **In time,** 100,000 steps take about 5.4 h of training with DDP and 9.5 h on 1 GPU (computed from step
+  times). After 5.4 h, the 1-GPU run would be near step 56,000, about 25 dB (interpolated).
+- **Not shown:** that the two are equal, or that DDP is worse. There is one run of each, the four points come
+  from the same run, and run-to-run variation has not been measured.
 
 ## 11. Status and limits
 
@@ -658,8 +677,9 @@ cd ~/ECE_551_problems_ML/slurm && cat eval_ddp_bs16_lr2e-5.csv
 | GPU check 2: score a checkpoint saved by DDP | **passed** (job 1514492, section 8) |
 | GPU check 3: save and resume on GPUs | **passed** (job 1514491, section 8) |
 | Step 5: DDP speed, 2 L40S and 2 H100 | **measured** (jobs 1514516 and 1514515, section 9) |
-| Step 6: long training run and comparison | **not run** |
+| Step 6: DDP to 100,000 steps on 2 H100 | **run** (jobs 1514537 and 1514678); 32.02 dB against 32.49 dB (section 10.1) |
 | 3 or more GPUs, more than one node | not run |
 
 - Step 2 uses a **tiny model with 64-bit numbers**. It does not show that Fast-DDPM is correct under DDP.
-- **Speed is not quality.** Until step 6 has run, nothing shows that a model trained with DDP is as good.
+- **Quality rests on one run of each method,** up to 100,000 steps. The baseline went on to 500,000 steps
+  (37.457 dB); DDP has not.

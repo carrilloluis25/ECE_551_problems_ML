@@ -19,7 +19,8 @@ between runs are not meaningful.
 | Training, batch 12 (L40S) | DDP with `torchrun` (section 6) | 2 | **1.88x** |
 | Training, batch 16 (H100) | DDP with `torchrun` (section 6) | 2 | **1.79x** |
 
-DDP is measured for **speed only**: no image score has been compared with the 1-GPU baseline yet.
+**Quality:** after 100,000 steps on 2 H100, DDP scored 32.02 dB against 32.49 dB on 1 GPU, one run each
+(section 6.1).
 
 ## 2. Words used
 - **Speed-up**: (time on 1 GPU) / (time on N GPUs). Above 1 is faster. **Efficiency**: speed-up / N.
@@ -181,6 +182,26 @@ and 300 steps logged (measured).
 - **Not identical set-ups:** each DDP process has its own 8 data workers (16 in total, against 8), and the
   1-GPU and `DataParallel` figures come from earlier jobs.
 
+### 6.1 Image quality against the 1-GPU baseline
+[slurm/ddp_train.sh](../slurm/ddp_train.sh) trained with DDP on 2 H100 to 100,000 steps with the baseline's
+total batch (16), learning rate (2e-5), time steps and `cudnn.benchmark` setting. Scores are on the 355-image
+test subset (measured).
+
+| Step | 1 GPU baseline (PSNR / SSIM) | DDP, 2 H100 (PSNR / SSIM) | PSNR difference |
+|---|---|---|---|
+| 25,000 | 21.30 / 0.505 | 20.22 / 0.483 | -1.08 dB |
+| 50,000 | 24.22 / 0.607 | 22.98 / 0.577 | -1.24 dB |
+| 75,000 | 28.39 / 0.719 | 27.89 / 0.709 | -0.50 dB |
+| 100,000 | 32.49 / 0.814 | 32.02 / 0.804 | -0.46 dB |
+
+- **DDP follows the baseline's curve, a little behind at all four points.** The gap went from about 1.2 dB at
+  50,000 steps to about 0.5 dB at 75,000 and 100,000.
+- **In steps,** 0.46 dB is about 3,000 steps of the baseline's progress at that stage (computed).
+- **In time,** 100,000 steps take about 5.4 h of training with DDP and 9.5 h on 1 GPU (computed from step
+  times). After 5.4 h, the 1-GPU run would be near step 56,000, about 25 dB (interpolated).
+- **Not shown:** that the two are equal, or that DDP is worse. There is one run of each, the four points come
+  from the same run, and run-to-run variation has not been measured.
+
 ## 7. What we got wrong along the way
 
 | Expectation | What happened |
@@ -286,14 +307,15 @@ sbatch --partition=l40s --gres=gpu:l40s:2 --time=00:05:00 --output=$HOME/gpucopy
 | DDP training and resume check, 2 L40S | 1514491 |
 | Score of that checkpoint on 1 GPU | 1514492 |
 | DDP timing, H100 and L40S (setting on and off in each) | 1514515 (`easley054`), 1514516 (`easley057`) |
+| DDP long training, 2 H100: to 25,000 steps, then to 100,000 | 1514537, 1514678 (`easley054`) |
+| Scores of those checkpoints | 1514538, 1514679 |
 
 ## 10. Limits and what is next
 - **One run per setting.** Repeat the key runs before quoting small differences.
-- **Speed only for training.** No image score has been compared across 1 and 2 GPUs, or with the setting off.
-  A multi-GPU training run still has to match the single-GPU baseline (37.457 dB / 0.9155).
+- **One run of each for quality.** DDP and 1 GPU were compared up to 100,000 steps (section 6.1). A multi-GPU
+  run still has to reach the finished baseline (37.457 dB / 0.9155 at 500,000 steps).
 - **One node.** Multi-node is untested.
 - **Cause only profiled on L40S.** On H100, the training loop shows the same fix working, but its phases were
   not timed.
 - **Optional:** 3 L40S training with the setting off, for a 1, 2, 3 curve next to inference.
-- **Next:** train with DDP on 2 H100 to 25,000 steps and compare the loss, PSNR and SSIM with the 1-GPU
-  baseline ([slurm/ddp_train.sh](../slurm/ddp_train.sh), written, **not yet run**).
+- **Next:** repeat a run with another seed to measure run-to-run variation.

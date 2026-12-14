@@ -121,7 +121,7 @@ ECE_551_problems_ML/
 │   ├── ddp_grad_check.sh           # GPU check 1: real-model gradient, 1 GPU vs DDP on 2
 │   ├── ddp_train_check.sh          # GPU checks 2 and 3: short DDP run, resume, inspect what was saved
 │   ├── ddp_bench.sh                # DDP seconds per step, cudnn.benchmark on and off
-│   ├── ddp_train.sh                # long DDP training on 2 H100, to compare with the baseline (not yet run)
+│   ├── ddp_train.sh                # long DDP training on 2 H100, to compare with the baseline
 │   ├── authors_loss_probe.sh       # training loss of the authors' checkpoint
 │   ├── baseline_train.sh           # one 125,000-step chunk of the baseline
 │   └── submit_baseline.sh          # queues the chunks and evaluations
