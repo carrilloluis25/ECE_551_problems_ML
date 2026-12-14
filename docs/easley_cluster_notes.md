@@ -167,7 +167,7 @@ Findings:
 
 Sizes 4 to 14 ran first with the original (untagged) script, which overwrote the L40S
 result files (the L40S table above is the saved original; files were later renamed
-`bs_result_<GPU>_bs<N>.txt`). Sizes 16 to 32 ran with the GPU-tagged script (array
+`bs_result_<GPU>_bs<N>.txt`; our copies are in [results/bs_limit](results/bs_limit)). Sizes 16 to 32 ran with the GPU-tagged script (array
 1398837). Two tasks could share the node's 2 H100s.
 
 | Batch | s/step | images/s | Peak (MiB, nvidia-smi) | Throughput vs L40S |
