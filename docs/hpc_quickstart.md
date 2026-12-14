@@ -13,6 +13,22 @@ use [run_options_and_bounds.md](run_options_and_bounds.md).
 - GPU used: L40S (`--gres=gpu:l40s:1`). Partition for tests: `interactive` (4 hr cap).
   Partitions for long runs: `l40s` or `h100` (2 days). `general` has no GPUs.
 
+### SSH key for GitHub (once, on the Easley login node)
+```bash
+ls ~/.ssh                       # id_ed25519.pub already there? skip the next line
+ssh-keygen -t ed25519 -C "<your_github_email>"
+cat ~/.ssh/id_ed25519.pub       # copy the whole line
+```
+On github.com: Settings → SSH and GPG keys → New SSH key, paste, save. Only the `.pub` file
+goes to GitHub. Then start the agent, load the key and test it:
+```bash
+eval "$(ssh-agent -s)"
+ssh-add ~/.ssh/id_ed25519
+ssh -T git@github.com           # expect: Hi <username>! You've successfully authenticated, ...
+```
+The agent only lasts for your login session. After logging in again, rerun the `eval` and
+`ssh-add` lines so Git does not keep asking for the passphrase.
+
 ## 1. Get the code (once)
 ```bash
 git clone --recurse-submodules git@github.com:<you>/ECE_551_problems_ML.git

@@ -194,11 +194,22 @@ test subset (measured).
 | 75,000 | 28.39 / 0.719 | 27.89 / 0.709 | -0.50 dB |
 | 100,000 | 32.49 / 0.814 | 32.02 / 0.804 | -0.46 dB |
 
+**Training time,** added up from the time stamps in each run's `stdout.txt` (measured). It covers training
+steps and checkpoint saves, and leaves out job start-up, queue waits, restarts and scoring.
+
+| Step | 1 GPU: time | 1 GPU: PSNR | DDP, 2 H100: time | DDP: PSNR |
+|---|---|---|---|---|
+| 25,000 | 2.40 h | 21.30 | 1.34 h | 20.22 |
+| 50,000 | 4.80 h | 24.22 | 2.68 h | 22.98 |
+| 75,000 | 7.20 h | 28.39 | 4.03 h | 27.89 |
+| 100,000 | 9.59 h | 32.49 | 5.37 h | 32.02 |
+
 - **DDP follows the baseline's curve, a little behind at all four points.** The gap went from about 1.2 dB at
   50,000 steps to about 0.5 dB at 75,000 and 100,000.
 - **In steps,** 0.46 dB is about 3,000 steps of the baseline's progress at that stage (computed).
-- **In time,** 100,000 steps take about 5.4 h of training with DDP and 9.5 h on 1 GPU (computed from step
-  times). After 5.4 h, the 1-GPU run would be near step 56,000, about 25 dB (interpolated).
+- **In time,** 100,000 steps took 5.37 h with DDP and 9.59 h on 1 GPU, 1.79x faster (0.193 against 0.345 s per
+  step). DDP held 2 cards, so it used 10.7 GPU-hours against 9.6. After 5.37 h, the 1-GPU run would be near
+  step 56,000, about 25 dB (interpolated).
 - **Not shown:** that the two are equal, or that DDP is worse. There is one run of each, the four points come
   from the same run, and run-to-run variation has not been measured.
 
