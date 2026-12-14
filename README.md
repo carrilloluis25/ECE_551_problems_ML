@@ -29,6 +29,9 @@ experiments can be replicated by others on the same cluster.
    account: [docs/hpc_tutorial.md](docs/hpc_tutorial.md) (full) and
    [docs/hpc_quickstart.md](docs/hpc_quickstart.md) (one page).
 
+**Slides:** [Fast-DDPM on Easley](slides/Fast-DDPM_on_Easley.pptx) (PowerPoint,
+28 slides) walks through our runs from a fresh clone to DDP training.
+
 ## Compute environment
 
 | Item | Value |
@@ -92,6 +95,7 @@ the same score on this task.
 ```
 ECE_551_problems_ML/
 ├── README.md
+├── slides/Fast-DDPM_on_Easley.pptx  # slide show of our runs (PowerPoint)
 ├── docs/
 │   ├── ROADMAP.md              # plan, 7-phase HPC roadmap, themes checklist, open decisions
 │   ├── hpc_tutorial.md         # full cluster setup, workflow, troubleshooting log
