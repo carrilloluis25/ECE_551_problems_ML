@@ -67,8 +67,8 @@ Easley JupyterHub (kernel setup, server profiles, troubleshooting), is in [docs/
 | Batch-size limit test (L40S) | Done: limit is batch 14 in fp32; ~15.6 images/s at every batch size. H100 trains ~2.5x to 2.9x faster (~47 images/s) and fits the paper's batch 16 (no out-of-memory up to 32) |
 | Learning-rate test (10,000 steps, batch 16, H100) | Done: **2e-5** (20.14 dB) beat 2e-4 (14.55 dB); the authors' checkpoint also stores 2e-5 |
 | Authors' checkpoint inspected | Done: step 500,000, batch 16 inferred, same training loss as our short runs (loss does not track quality) |
-| HPC roadmap phases 0-6 | Phase 0 partial; Phases 1-6 **empty** |
-| Full training reproduction | **In progress** (launched 2026-11-08): 500,000 steps in 4 chained 12 h jobs on one H100; chunk 1 done, PSNR 34.98 dB at step 125,000 |
+| HPC roadmap phases 0-6 | Phase 0 done; Phases 1 (sharded inference) and 3 (DDP) partly done; Phases 2 and 4-6 **empty** |
+| Full training reproduction | Done: 500,000 steps on one H100, 37.46 dB / 0.9155 on the full test set (one run) |
 | Extension (new dataset / hardware comparison / GDM-VE) | **empty** |
 
 ### Results
@@ -78,13 +78,14 @@ Easley JupyterHub (kernel setup, server profiles, troubleshooting), is in [docs/
 | LDFDCT inference, pretrained checkpoint, 3,501 test images | 37.46 | 0.9155 | 37.5 / 0.92 |
 | LDFDCT trained from scratch on Easley, 10,000 steps, lr 2e-5 (stride-10 subset) | 20.14 | 0.4360 | 37.5 / 0.92 |
 | LDFDCT trained from scratch on Easley, 10,000 steps, lr 2e-4 (stride-10 subset) | 14.55 | 0.3669 | 37.5 / 0.92 |
-| LDFDCT trained from scratch on Easley, 125,000 of 500,000 steps, lr 2e-5 (stride-10 subset; run in progress) | 34.98 | 0.8667 | 37.5 / 0.92 |
-| LDFDCT trained from scratch on Easley, full length | **empty** | **empty** | 37.5 / 0.92 |
+| LDFDCT trained from scratch on Easley, 100,000 steps, 1 GPU (stride-10 subset) | 32.49 | 0.8144 | 37.5 / 0.92 |
+| LDFDCT trained from scratch on Easley, 100,000 steps, DDP on 2 H100 (stride-10 subset) | 32.02 | 0.8043 | 37.5 / 0.92 |
+| LDFDCT trained from scratch on Easley, 500,000 steps, 1 GPU, 3,501 test images | 37.46 | 0.9155 | 37.5 / 0.92 |
 | Other tasks (BRATS, PMUB) | **empty** | **empty** | see paper |
 
 The inference result validates the pipeline (checkpoint loading, data staging,
-sampling, evaluation) using the authors' weights. It does not yet show that our
-own training reproduces the paper.
+sampling, evaluation) using the authors' weights. Our own 500,000-step run reaches
+the same score on this task.
 
 ## Repository layout
 

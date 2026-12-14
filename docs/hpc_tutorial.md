@@ -237,7 +237,7 @@ use different cards and cannot touch each other's memory.
 | **Single job** | `sbatch script.sh` | `1399885` | what `--gres` says (so far 1) | n/a | inference reproduction, training smoke test, resume |
 | **Job array** | `#SBATCH --array=0-1` | `1398929_0`, `1398929_1` | each task gets its own allocation (1 each) | **yes**, if GPUs are free | batch-size tests, learning-rate test |
 | **Dependency chain** | `sbatch --dependency=afterany:<id> ...` | `1399885`, then `1399886` | 1 each | **no**, the second waits (`(Dependency)`) | evaluating the two LR runs one after the other; later, the 400,000-step baseline split into resumable jobs |
-| **Multi-GPU job** (planned, Phase 3) | `--gres=gpu:h100:2` + `torchrun` | one ID | 2 or more, used together by one program | n/a | DDP training |
+| **Multi-GPU job** (Phase 3, [ddp_tutorial.md](ddp_tutorial.md)) | `--gres=gpu:h100:2` + `torchrun` | one ID | 2 or more, used together by one program | n/a | DDP training |
 | **Multi-node job** (planned, Phase 4) | `--nodes=2` | one ID | across nodes | n/a | scaling tests; permission not yet verified |
 
 Naming used in this project:

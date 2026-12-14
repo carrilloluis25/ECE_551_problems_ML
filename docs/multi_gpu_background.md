@@ -1,5 +1,9 @@
 # Multi-GPU in Fast-DDPM: what the code does today, and what DDP adds
 
+> **Written before DDP was added.** "Today" below means the unpatched code. DDP is now
+> [patch 0002](../patches/0002-ddp-training.patch), and the measurements are in
+> [multi_gpu_results.md](multi_gpu_results.md) and [ddp_tutorial.md](ddp_tutorial.md).
+
 This page explains how the Fast-DDPM code uses more than one GPU **today**, how that differs from
 the standard way (`DistributedDataParallel`, started by `torchrun`), and what we would add to the
 model code to use it. It is background for Phases 1 to 4 of [ROADMAP.md](ROADMAP.md).
@@ -26,8 +30,8 @@ Both training and inference wrap the model in `DataParallel`:
 
 With one GPU the wrapper does nothing useful. With **two or more GPUs visible to the job**, it
 splits every batch across them with no change to the code. This is the "free" multi-GPU mode, and
-[scaling_bench.sh](../slurm/scaling_bench.sh) measures it. It has **not been run yet**, so we do not
-know how much it speeds training up. [unverified]
+[scaling_bench.sh](../slurm/scaling_bench.sh) measures it. The results are in
+[multi_gpu_results.md](multi_gpu_results.md), section 5. [measured]
 
 ### 1.3 What else the current loop does (all [code] unless noted)
 - **Data:** `DataLoader(batch_size=..., shuffle=True, num_workers=8, pin_memory=True)`. One loader,
