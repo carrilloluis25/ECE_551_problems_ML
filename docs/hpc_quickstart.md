@@ -37,6 +37,11 @@ cd ECE_551_problems_ML
 `fast-ddpm/` is a git submodule (a fork of mirthAI/Fast-DDPM). If it is empty:
 `git submodule update --init --recursive`.
 
+Then apply the training patch once. The training scripts need it:
+```bash
+cd fast-ddpm && git apply ../patches/0001-training-controls.patch && cd ..
+```
+
 ## 2. Build the environment (once, on the login node, no GPU needed)
 ```bash
 conda create -n fastddpm python=3.10.6 -y
@@ -108,11 +113,24 @@ tail -f fastddpm-ldfdct-smoke-<jobid>.err     # logs go to .err, not .out
 Expect about 16 minutes. The last log line is `Average: PSNR 37.46, SSIM 0.9155`
 (paper: 37.5 / 0.92).
 
-## 6. Run training (not yet verified)
-Same as step 5 with: a config copy that sets `training.snapshot_freq: 10`, no
-`--sample --fid`, and a **different `--doc`** (e.g. `ldfdct_train_smoke`).
-Reusing the inference `--doc` would delete the checkpoint folder.
-To resume after a stop, add `--resume_training` with the same `--exp` and `--doc`.
+## 6. Run training (verified)
+Make the training config from the inference one (batch 8 fits an L40S; a checkpoint is 1.7 GB, so do not
+save often):
+```bash
+cd ~/ECE_551_problems_ML/fast-ddpm
+sed -e "/^training:/,/^sampling:/ s/batch_size: .*/batch_size: 8/" \
+    -e "/^training:/,/^sampling:/ s/snapshot_freq: .*/snapshot_freq: 200/" \
+    configs/ldfd_smoke_test.yml > configs/ldfd_train_smoke.yml
+```
+Run the short test, then resume it:
+```bash
+cd ~/ECE_551_problems_ML/slurm && sbatch ldfdct_train_smoke.sh
+```
+```bash
+cd ~/ECE_551_problems_ML/slurm && sbatch ldfdct_train_resume.sh
+```
+A fresh run **deletes an existing `--doc` folder**, so give every new experiment a new name.
+For the full 500,000-step run use `slurm/submit_baseline.sh`; for two GPUs see [ddp_tutorial.md](ddp_tutorial.md).
 
 ## 7. SLURM cheat sheet
 | Task | Command |
@@ -131,7 +149,7 @@ To resume after a stop, add `--resume_training` with the same `--exp` and `--doc
 | Single job | `1399885` | what `--gres` asks for (1) | n/a |
 | Job array | `1398929_0`, `1398929_1` | 1 per task, separate allocations | yes, if GPUs are free |
 | Dependency chain | second job shows `(Dependency)` | 1 each | no, one after the other |
-| Multi-GPU / multi-node (planned) | one ID | several, used together | n/a |
+| Multi-GPU (2 GPUs run with DDP; multi-node not run) | one ID | several, used together | n/a |
 
 One job ID is one allocation. A job sees only its own GPUs.
 

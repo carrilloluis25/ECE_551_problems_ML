@@ -25,7 +25,7 @@ Recorded 2026-11-03. Statuses: **confirmed** (seen in a log or command output),
 | Probe what loss a known-good model has | Single job | `h100`, 1 GPU, 30 min | `authors_loss_probe.sh` |
 | Sweep many configs (step count, scheduler, ...) | Job array | `l40s` or `h100`; concurrency = free GPUs | tutorial section 8 |
 | Train on several GPUs at once | One job, `--gres=gpu:<type>:N`, `torchrun` | One node: 2 H100 or 3 L40S (the per-user caps; an L40S node has 4 cards) | Phase 3: DDP **run on 2 GPUs** ([multi_gpu_results.md](multi_gpu_results.md), section 6); 3 L40S not run |
-| Train across nodes | `--nodes=2` + `srun torchrun` | multi-node permission **unverified** | Phase 4: **not built yet** |
+| Train across nodes | `--nodes=2` + `srun torchrun` | multi-node permission **unverified** | Phase 4: **not run** (no multi-node job script yet) |
 | View images | Colab, or the notebook on Easley JupyterHub (needs a hub profile **with a GPU**) | 1 GPU | `notebooks/fast_ddpm_viewer.ipynb`; setup in [easley_pytorch_setup.txt](easley_pytorch_setup.txt) |
 
 Never submitted a job? Start with [slurm_first_script.md](slurm_first_script.md).
@@ -104,8 +104,9 @@ Throughput is flat in batch size, so **time = steps x batch x (0.063 s on L40S, 
 | Score a checkpoint, full set (3,501 images) | about 16 min on an L40S | confirmed |
 | Checkpoint write | 1.7 GB per file; about 35 s stall per save measured before the patch (two files written then) | confirmed |
 
-Adding GPUs, bf16, `channels_last` or `torch.compile` can cut these; none is
-measured yet (Phases 2 to 4).
+DDP on 2 GPUs cuts the step to 0.191 s (H100, batch 16) and 0.405 s (L40S, batch 12): see
+[multi_gpu_results.md](multi_gpu_results.md). bf16, `channels_last` and `torch.compile` are not measured yet
+(Phase 2).
 
 ### 2.4 Storage
 
@@ -156,7 +157,7 @@ Conclusions:
   against 37.5 dB. Use PSNR/SSIM on held-out data to monitor progress and choose settings.
 - **Our training loop and data are equivalent to the authors'**: a trained model gets
   the same loss through them. This rules out a pipeline bug as the cause of the gap.
-- **Not yet explained:** how fast PSNR rises over a long run. The baseline run answers it (3.3).
+- **Answered by the baseline run (3.3):** how fast PSNR rises over a long run.
 
 Training loss of the two runs (grey = raw, orange = moving mean, blue = moving median; same seed,
 so the bumps line up): both plateau within a few hundred steps and look almost identical, which

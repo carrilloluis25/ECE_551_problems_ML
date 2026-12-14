@@ -67,9 +67,9 @@ Easley JupyterHub (kernel setup, server profiles, troubleshooting), is in [docs/
 | Batch-size limit test (L40S) | Done: limit is batch 14 in fp32; ~15.6 images/s at every batch size. H100 trains ~2.5x to 2.9x faster (~47 images/s) and fits the paper's batch 16 (no out-of-memory up to 32) |
 | Learning-rate test (10,000 steps, batch 16, H100) | Done: **2e-5** (20.14 dB) beat 2e-4 (14.55 dB); the authors' checkpoint also stores 2e-5 |
 | Authors' checkpoint inspected | Done: step 500,000, batch 16 inferred, same training loss as our short runs (loss does not track quality) |
-| HPC roadmap phases 0-6 | Phase 0 done; Phases 1 (sharded inference) and 3 (DDP) partly done; Phases 2 and 4-6 **empty** |
+| HPC roadmap phases 0-6 | Phase 0 done; Phases 1 (sharded inference) and 3 (DDP) partly done; Phases 2 and 4-6 planned for Semester 2 ([roadmap](docs/ROADMAP.md)) |
 | Full training reproduction | Done: 500,000 steps on one H100, 37.46 dB / 0.9155 on the full test set (one run) |
-| Extension (new dataset / hardware comparison / GDM-VE) | **empty** |
+| Extension (new dataset / hardware comparison / GDM-VE) | To be chosen in Semester 2 |
 
 ### Results
 
@@ -81,7 +81,7 @@ Easley JupyterHub (kernel setup, server profiles, troubleshooting), is in [docs/
 | LDFDCT trained from scratch on Easley, 100,000 steps, 1 GPU (stride-10 subset) | 32.49 | 0.8144 | 37.5 / 0.92 |
 | LDFDCT trained from scratch on Easley, 100,000 steps, DDP on 2 H100 (stride-10 subset) | 32.02 | 0.8043 | 37.5 / 0.92 |
 | LDFDCT trained from scratch on Easley, 500,000 steps, 1 GPU, 3,501 test images | 37.46 | 0.9155 | 37.5 / 0.92 |
-| Other tasks (BRATS, PMUB) | **empty** | **empty** | see paper |
+| Other tasks (BRATS, PMUB) | not run | not run | see paper |
 
 The inference result validates the pipeline (checkpoint loading, data staging,
 sampling, evaluation) using the authors' weights. Our own 500,000-step run reaches
@@ -164,10 +164,13 @@ sbatch slurm/ldfdct_smoke_test.sh
 
 ## Open questions
 
-- Learning rate: the paper says 2e-4, the repo configs say 2e-5. Which one: **empty**
-- Extension after the HPC roadmap: **empty**
-- GPU-hour allocation and multi-node limits on Easley: **empty**
-- Advisor / course deliverable format: **empty**
+- **Run-to-run variation:** each result comes from one run.
+- **Multi-node jobs, GPU-hour allocation and scratch purge policy on Easley:** ask the CARC staff.
+- **Extension after the HPC roadmap:** to be chosen in Semester 2.
+- **Advisor / course deliverable format:** to be confirmed.
+
+Settled: the learning rate is **2e-5** (stored in the authors' checkpoint, and better than 2e-4 in our test).
+The plan for the rest is in [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Acknowledgements
 

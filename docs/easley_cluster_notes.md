@@ -24,22 +24,12 @@ Observed on Easley (`scontrol show node <node> | grep -i gres`, `nvidia-smi`):
   `#SBATCH --gres` lines of jobs that ran; `nvidia-smi` reports "NVIDIA H100 NVL").
 - L40S: `nvidia-smi` reports 46,068 MiB; PyTorch reports 44.40 GiB usable
   (**confirmed**). Driver 570.211.01, CUDA 12.8.
-- To my knowledge L40S cards have no NVLink (**unverified**). Check with
-  `nvidia-smi topo -m` inside a multi-GPU allocation.
+- Two L40S cards talk over PCIe, with no NVLink (**confirmed**: `nvidia-smi topo -m` showed `NODE` on
+  `easley055`).
 
-**H100 access (reported by the user, 2026-11-02):** permission was recently granted
-for the H100 partition. Partition name, gres name (`gpu:h100` is assumed),
-per-user limits, GPUs per node, and the H100 variant (PCIe vs SXM, which decides
-NVLink) are all **unverified**. Commands to fill these in:
-```bash
-sinfo -o "%P %a %l %D %G %N"
-sinfo -N -o "%N %P %G" | grep -i h100
-sacctmgr show assoc user=$USER format=user,account,partition%20,qos%40
-```
-Then, inside an allocation on the H100 partition: `nvidia-smi`,
-`nvidia-smi topo -m`, and
-`python -c "import torch; print(torch.cuda.get_device_name(0), torch.cuda.get_device_capability(0))"`
-(expect capability (9, 0); PyTorch 2.2.2 + cu121 should support it).
+**H100 access** (all **confirmed** by jobs that ran): partition `h100`, gres `gpu:h100`, 2 GPUs per node,
+at most 2 per user. The cards are H100 NVL, and the two in a node are joined by NVLink (`nvidia-smi topo -m`
+showed `NV12` on `easley052`).
 Memory per H100 is **95,830 MiB total (93.1 GiB usable to PyTorch)**, not 80 GB (`nvidia-smi` and
 `torch.cuda.get_device_properties` in `hello_gpu.sh` / `hello_torch.sh`, 2026-11-09). A training run read 94,133 MiB in use
 (see the batch-size test). The paper's batch size of 16 fits (confirmed).
@@ -68,7 +58,7 @@ The QOS and limits of the `h100` and `l40s` partitions have **not** been checked
 
 | QOS | Per-user limits | Consequence |
 |---|---|---|
-| `easley-general` | `cpu=512`, `mem=2,059,472M` (~2 TB); no GPU or node cap listed | Applies to the CPU-only `general` partition, so it says **nothing** about GPU limits. The GPU partitions' QOS is unverified. |
+| `easley-general` | `cpu=512`, `mem=2,059,472M` (~2 TB); no GPU or node cap listed | Applies to the CPU-only `general` partition, so it says **nothing** about GPU limits. GPU caps are in the table below. |
 | `easley` | 512 submitted jobs | Large job arrays are fine. |
 | `extended` | `cpu=1`, 1 job, 5-day walltime | One CPU: not usable for GPU training. |
 | `interactive` | 1 node per user (`QOSMaxNodePerUserLimit` shown by `squeue`) | A job array on `interactive` runs one task at a time, whatever `%N` says. |

@@ -107,7 +107,7 @@ What follows from this: [PyTorch], to be checked against `scaling_bench.sh` outp
 
 Only the gradients cross the link, once per step: about **455 MB in fp32** (113.7M parameters, [measured]).
 At an assumed PCIe speed of 50 GB/s that is about 10 ms against 226 ms of backward ([computed]; the
-link type is [unverified] until `scaling_bench.sh` prints `nvidia-smi topo -m`).
+link was later confirmed as PCIe on L40S and NVLink on H100, [measured]).
 
 ## 4. The two side by side
 
@@ -118,10 +118,10 @@ link type is [unverified] until `scaling_bench.sh` prints `nvidia-smi topo -m`).
 | What moves each step | model copies out, outputs back, gradients to GPU 0 | gradients only (all-reduce) |
 | Who does the update | GPU 0 | every rank, identically |
 | Data loading | one loader feeds all GPUs | one loader per rank, disjoint slices |
-| Multi-node | no | yes (`srun` + `torchrun`, untested here) |
+| Multi-node | no | yes (`srun` + `torchrun`, still untested here) |
 | Code change | none | yes (section 5) |
-| Expected scaling | below the ideal | closer to the ideal [unverified] |
-| Best fixed-global-batch speed-up on 2 H100 | not measured | at most ~1.88x ([computed]: batch 8 takes 0.182 s, batch 16 takes 0.342 s) |
+| Measured speed-up on 2 GPUs (added later) | 1.56x L40S, 1.29x H100 with `cudnn.benchmark` off (as shipped: slower than 1 GPU) | 1.88x L40S, 1.79x H100 |
+| Best fixed-global-batch speed-up on 2 H100 | see the row above | at most ~1.88x ([computed]: batch 8 takes 0.182 s, batch 16 takes 0.342 s) |
 
 The 1.88x ceiling comes from the hardware, not from either method: two H100 each running half a
 batch of 16 cannot be 2x faster, because a batch of 8 is not twice as fast as a batch of 16.

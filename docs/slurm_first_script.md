@@ -135,7 +135,9 @@ this cluster; **expected** = follows from the setup but not separately tried; **
   H100 but is scored on L40S nodes; small numerical differences between GPU types are normal
   (general behavior) and have not been quantified.
 - Whether **inference batch 128** (the paper's value) fits on the H100. It fails on the L40S.
-- **Interconnect** between GPUs (NVLink or not), which matters for multi-GPU training.
+
+Measured since: the two H100 in a node are joined by NVLink, and L40S cards talk over PCIe
+([multi_gpu_results.md](multi_gpu_results.md), section 3).
 
 **How to tell where you are**
 
