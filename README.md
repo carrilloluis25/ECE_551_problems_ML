@@ -49,7 +49,8 @@ choose how to run a given task and see what limits apply, start from
 multi-GPU work are in [docs/phase0_findings.md](docs/phase0_findings.md). How the code uses several GPUs today
 (`DataParallel`) and what DDP with `torchrun` would add is in
 [docs/multi_gpu_background.md](docs/multi_gpu_background.md). The measured multi-GPU inference and training
-results are in [docs/multi_gpu_results.md](docs/multi_gpu_results.md). A hands-on start on DDP (checking which GPUs a job used, gradient checks, data splitting and the training patch) is in
+results are in [docs/multi_gpu_results.md](docs/multi_gpu_results.md). A hands-on start on DDP (checking which GPUs a job used, gradient checks, data splitting, the training patch and
+DDP timing) is in
 [docs/ddp_tutorial.md](docs/ddp_tutorial.md). Looking at the model's output in a notebook, on Colab or
 Easley JupyterHub (kernel setup, server profiles, troubleshooting), is in [docs/jupyter_notebooks.md](docs/jupyter_notebooks.md) and, with the generic kernel recipe,
 [docs/easley_pytorch_setup.txt](docs/easley_pytorch_setup.txt).
@@ -98,8 +99,8 @@ ECE_551_problems_ML/
 │   ├── slurm_first_script.md   # your first SLURM script, for an L40S or an H100
 │   ├── run_options_and_bounds.md # how to run each kind of task, limits, results so far, baseline plan
 │   ├── multi_gpu_background.md # DataParallel today vs DDP/torchrun: how each works, what DDP adds
-│   ├── multi_gpu_results.md    # measured speed-ups: sharded inference, DataParallel training, the cudnn.benchmark finding
-│   ├── ddp_tutorial.md         # DDP steps 1-4: checking GPUs, gradient checks, data splitting, the DDP training patch
+│   ├── multi_gpu_results.md    # measured speed-ups: sharded inference, DataParallel and DDP training, the cudnn.benchmark finding
+│   ├── ddp_tutorial.md         # DDP steps 1-6: checking GPUs, gradient checks, data splitting, the training patch, timing, training
 │   ├── jupyter_notebooks.md    # the notebooks on Colab and Easley JupyterHub: kernel setup, GPU profiles, problems
 │   ├── easley_pytorch_setup.txt # Jupyter kernels (torch_0, fastddpm), hub GPU profiles, the Colab/hub notebooks, problems
 │   ├── images/                 # expected-output screenshots and result figures used in the docs
@@ -118,17 +119,22 @@ ECE_551_problems_ML/
 │   ├── hello_gpu.sh / hello_torch.sh # the simplest GPU jobs (see docs/slurm_first_script.md)
 │   ├── verify_gpus.sh              # shows partition, node and which GPUs a 1- or 2-GPU job really uses
 │   ├── ddp_grad_check.sh           # GPU check 1: real-model gradient, 1 GPU vs DDP on 2
+│   ├── ddp_train_check.sh          # GPU checks 2 and 3: short DDP run, resume, inspect what was saved
+│   ├── ddp_bench.sh                # DDP seconds per step, cudnn.benchmark on and off
+│   ├── ddp_train.sh                # long DDP training on 2 H100, to compare with the baseline (not yet run)
 │   ├── authors_loss_probe.sh       # training loss of the authors' checkpoint
 │   ├── baseline_train.sh           # one 125,000-step chunk of the baseline
 │   └── submit_baseline.sh          # queues the chunks and evaluations
 ├── patches/0001-training-controls.patch  # --max_steps, --no_first_ckpt, atomic checkpoints
-├── patches/0002-ddp-training.patch       # DDP training under torchrun (after 0001); tested on CPU only so far
+├── patches/0002-ddp-training.patch       # DDP training under torchrun (after 0001)
 ├── scripts/plot_loss.py            # loss curves from a run's stdout.txt
 ├── scripts/hello_ddp.py            # smallest torchrun program (docs/ddp_tutorial.md)
 ├── scripts/toy_grad_check.py       # DDP gradient vs one-batch gradient on a tiny model
 ├── scripts/verify_gpus.py          # which physical GPU each process uses (run with slurm/verify_gpus.sh)
 ├── scripts/sampler_check.py        # how DistributedSampler splits the data (login node, no GPU)
 ├── scripts/ddp_grad_check_fastddpm.py    # GPU check 1 script (run with slurm/ddp_grad_check.sh)
+├── scripts/check_ddp_checkpoint.py       # did a DDP run save and resume correctly?
+├── scripts/compare_loss.py         # average training loss of two runs, step for step
 ├── notebooks/fast_ddpm_viewer.ipynb      # image viewer for Colab / Easley JupyterHub
 ├── notebooks/fast_ddpm_parallel_inference.ipynb  # inference on 1+ GPUs: batch split, sharding, merge check, scaling plots
 └── fast-ddpm/              # git submodule: our fork of mirthAI/Fast-DDPM

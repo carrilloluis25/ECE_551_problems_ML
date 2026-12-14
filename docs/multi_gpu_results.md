@@ -16,8 +16,10 @@ between runs are not meaningful.
 | Training, batch 12 (L40S) | `DataParallel`, `cudnn.benchmark` off | 2 | **1.56x** |
 | Training, batch 16 (H100) | `DataParallel` as the code ships it | 2 | **0.32x** (3.1x slower) |
 | Training, batch 16 (H100) | `DataParallel`, `cudnn.benchmark` off | 2 | **1.29x** |
+| Training, batch 12 (L40S) | DDP with `torchrun` (section 6) | 2 | **1.88x** |
+| Training, batch 16 (H100) | DDP with `torchrun` (section 6) | 2 | **1.79x** |
 
-DDP training is **not built yet**.
+DDP is measured for **speed only**: no image score has been compared with the 1-GPU baseline yet.
 
 ## 2. Words used
 - **Speed-up**: (time on 1 GPU) / (time on N GPUs). Above 1 is faster. **Efficiency**: speed-up / N.
@@ -146,7 +148,40 @@ the likely explanation is that under `DataParallel` the library repeats its meth
 1.23x; it takes about 77 ms more than half the 1-GPU time (computed). Copying the model to the second card every
 step probably accounts for part of that (**unverified**; the weight copy alone is about 20 ms).
 
-## 6. What we got wrong along the way
+## 6. Training with DDP
+[slurm/ddp_bench.sh](../slurm/ddp_bench.sh) runs the patched code ([patches 0001 and 0002](../patches/)) under
+`torchrun`, one process per GPU. It keeps section 5's total batch, 300 steps and median after step 30. Each
+job trains twice on one node, with `cudnn.benchmark` on and then off. All four runs finished with `status=OK`
+and 300 steps logged (measured).
+
+| Card, total batch | `cudnn.benchmark` | s/step | Images/s | Typical memory per GPU (MiB) | Peak memory per GPU (MiB) | Median utilization |
+|---|---|---|---|---|---|---|
+| L40S, 12 | on | **0.405** | 29.6 | 22,547 / 22,413 | 22,547 / 22,413 | 99% / 100% |
+| L40S, 12 | off | 0.416 | 28.8 | 20,433 / 20,433 | 20,433 / 20,433 | 99% / 100% |
+| H100, 16 | on | **0.191** | 83.8 | 29,841 / 29,841 | 45,719 / 45,719 | 98% / 99% |
+| H100, 16 | off | 0.196 | 81.6 | 28,639 / 28,641 | 28,639 / 28,641 | 98% / 99% |
+
+**How many times faster DDP on 2 GPUs is** (computed from the step times):
+
+| Compared with | L40S | H100 |
+|---|---|---|
+| 1 GPU, setting on (0.762 / 0.342 s), DDP on | **1.88x** (efficiency 0.94) | **1.79x** (efficiency 0.90) |
+| 1 GPU, setting off (0.781 / 0.345 s), DDP off | 1.88x | 1.76x |
+| `DataParallel` on 2 GPUs, setting off (0.501 / 0.268 s), DDP on | 1.24x | 1.40x |
+| `DataParallel` on 2 GPUs, as shipped (1.704 / 1.059 s), DDP on | 4.21x | 5.54x |
+
+- **The setting no longer needs changing.** With DDP, turning it off was about 3% slower on both cards
+  (computed; one run each).
+- **Close to the ceilings** of section 5: 1.79x against 1.88x on H100, 1.88x against about 2.0x on L40S.
+- **Both GPUs were busy**, 98% to 100%. The H100 `DataParallel` run with the setting off showed 62% / 44%.
+- **Startup memory spike:** on H100 with the setting on, the peak was 45,719 MiB against a typical 29,841; with
+  it off there was none. The likely cause is the convolution method trials (**unverified**). An L40S run in the
+  [tutorial](ddp_tutorial.md)'s section 8 had one reading of 43,091 MiB as training restarted. Memory is
+  sampled every 0.5 s here, so a shorter spike can be missed.
+- **Not identical set-ups:** each DDP process has its own 8 data workers (16 in total, against 8), and the
+  1-GPU and `DataParallel` figures come from earlier jobs.
+
+## 7. What we got wrong along the way
 
 | Expectation | What happened |
 |---|---|
@@ -156,9 +191,10 @@ step probably accounts for part of that (**unverified**; the weight copy alone i
 | A DDP gradient exchange of about 10 ms, assuming 50 GB/s | The measured L40S copy speed gives about 20 ms; DDP's own library (NCCL) is not measured |
 | Inference whole jobs of about 140, 100 and 85 s, from a fixed 60 s overhead | 108, 53 and 38 s: the overhead is not fixed |
 
-The one that held: inference sampling was estimated at 78, 39 and 26 s and measured 76.9, 38.8 and 25.8 s.
+Two that held: inference sampling was estimated at 78, 39 and 26 s and measured 76.9, 38.8 and 25.8 s, and the
+DDP step on 2 L40S was projected at about 0.42 s and measured 0.405 s.
 
-## 7. Reproduce
+## 8. Reproduce
 Run in `~/ECE_551_problems_ML/slurm` unless a command says otherwise. Set variables in the shell, not with
 `--export` (it holds jobs on the H100 partition). `main` returns exit code 0 even after a crash, so check the
 result line, not only the job state.
@@ -189,6 +225,14 @@ cd ~/ECE_551_problems_ML/slurm && sed -e 's/python fast_ddpm_main.py/python fast
 ```
 
 Then use `scaling_bench_nobench.sh` in place of `scaling_bench.sh` in the four commands above.
+
+**Training with DDP** (first make the patched copy: [ddp_tutorial.md](ddp_tutorial.md), section 6.3):
+
+```bash
+sbatch ddp_bench.sh
+sbatch --partition=l40s --gres=gpu:l40s:2 ddp_bench.sh
+grep -h RESULT ddp-bench-*.out
+```
 
 **Phase profile** (run the second after the first: they write the same file names; read the per-job `.out` files):
 
@@ -227,7 +271,7 @@ for src, dst in (("cuda:0", "cuda:1"), ("cuda:1", "cuda:0")):
 sbatch --partition=l40s --gres=gpu:l40s:2 --time=00:05:00 --output=$HOME/gpucopy-%j.out --wrap='source ~/.bashrc; conda activate fastddpm; hostname; python ~/gpucopy.py'
 ```
 
-## 8. Job record
+## 9. Job record
 
 | Measurement | Slurm jobs |
 |---|---|
@@ -239,15 +283,17 @@ sbatch --partition=l40s --gres=gpu:l40s:2 --time=00:05:00 --output=$HOME/gpucopy
 | Copy test | 1469058 |
 | Phase profile, setting on, 1 and 2 GPUs | 1469060, 1469061 |
 | Phase profile, setting off, 1 and 2 GPUs | 1469083, 1469082 |
+| DDP training and resume check, 2 L40S | 1514491 |
+| Score of that checkpoint on 1 GPU | 1514492 |
+| DDP timing, H100 and L40S (setting on and off in each) | 1514515 (`easley054`), 1514516 (`easley057`) |
 
-## 9. Limits and what is next
+## 10. Limits and what is next
 - **One run per setting.** Repeat the key runs before quoting small differences.
-- **Speed only for training.** No loss curve or image score has been compared across 1 and 2 GPUs, or with the
-  setting off. A multi-GPU training run still has to match the single-GPU baseline (37.457 dB / 0.9155).
+- **Speed only for training.** No image score has been compared across 1 and 2 GPUs, or with the setting off.
+  A multi-GPU training run still has to match the single-GPU baseline (37.457 dB / 0.9155).
 - **One node.** Multi-node is untested.
 - **Cause only profiled on L40S.** On H100, the training loop shows the same fix working, but its phases were
   not timed.
 - **Optional:** 3 L40S training with the setting off, for a 1, 2, 3 curve next to inference.
-- **Next:** DDP. It uses one process per GPU and does not copy the model on every step. It has to beat
-  **0.501 s/step** on 2 L40S (batch 12) and **0.268 s/step** on 2 H100 (batch 16). For L40S, a rough projection from the phase times (forward halved, backward as measured here) is about
-  0.42 s (**unverified**).
+- **Next:** train with DDP on 2 H100 to 25,000 steps and compare the loss, PSNR and SSIM with the 1-GPU
+  baseline ([slurm/ddp_train.sh](../slurm/ddp_train.sh), written, **not yet run**).

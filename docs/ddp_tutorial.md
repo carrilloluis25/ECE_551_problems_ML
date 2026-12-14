@@ -6,11 +6,13 @@ A first start on multi-GPU computing on Easley:
 - **Step 2:** check that DDP on 2 GPUs computes the same gradient as one batch without DDP.
 - **Step 3:** see how the training images are split between the GPUs.
 - **Step 4:** add DDP to Fast-DDPM's training code (a patch), then check it on GPUs.
+- **Step 5:** time it.
+- **Step 6:** train for real and compare with the 1-GPU baseline.
 
-**Where it stands:** steps 1 to 3 have run on Easley, and the real model's DDP gradient passed its check on 2
-L40S. The step 4 **training patch** has been tested **on CPUs only**, and no DDP training or DDP speed
-measurement has been done yet (section 8). Background on `torchrun`, `DataParallel` and DDP is in
-[multi_gpu_background.md](multi_gpu_background.md).
+**Where it stands:** steps 1 to 5 have run on Easley. The patched training code passed its GPU checks, and on
+2 GPUs it trains 1.88x (L40S) and 1.79x (H100) faster than on 1. Step 6 is written and **not yet run**, so
+whether the DDP model learns as well as the 1-GPU one is still open (section 11). Background on `torchrun`,
+`DataParallel` and DDP is in [multi_gpu_background.md](multi_gpu_background.md).
 
 ## 0. Where your job runs: partition, node, GPU
 
@@ -62,7 +64,10 @@ so one computer can belong to several partitions.
 | Step 3 script, [scripts/sampler_check.py](../scripts/sampler_check.py) | `~/ECE_551_problems_ML/scripts/sampler_check.py` |
 | Step 4 patches, [0001](../patches/0001-training-controls.patch) and [0002](../patches/0002-ddp-training.patch) | `~/ECE_551_problems_ML/patches/` |
 | GPU check 1, [script](../scripts/ddp_grad_check_fastddpm.py) and [job](../slurm/ddp_grad_check.sh) | `~/ECE_551_problems_ML/scripts/` and `slurm/` |
-| The patched copy of Fast-DDPM (you make it in section 6.2) | `~/fast-ddpm-ddp` |
+| GPU checks 2 and 3, [job](../slurm/ddp_train_check.sh) and [checker](../scripts/check_ddp_checkpoint.py) | `~/ECE_551_problems_ML/slurm/` and `scripts/` |
+| Step 5, [slurm/ddp_bench.sh](../slurm/ddp_bench.sh) | `~/ECE_551_problems_ML/slurm/ddp_bench.sh` |
+| Step 6, [job](../slurm/ddp_train.sh) and [loss comparison](../scripts/compare_loss.py) | `~/ECE_551_problems_ML/slurm/` and `scripts/` |
+| The patched copy of Fast-DDPM (you make it in section 6.3) | `~/fast-ddpm-ddp` |
 
 The commands for steps 1 and 2 use full paths, so you can submit them from any folder. If you keep a script
 somewhere else, change the path in the command. Their output files go to your home folder.
@@ -465,6 +470,7 @@ communication method in place of NCCL, stand-ins for some Python packages and a 
 | Full-size model, one random input, no DDP | every weight tensor got a gradient |
 
 **CPU tests cannot show** that GPUs and NCCL work, or that a resumed checkpoint is moved to each GPU correctly.
+The GPU checks in sections 7 and 8 cover that.
 
 ## 7. GPU check 1: the real model's gradient
 Does DDP on 2 GPUs get the same gradient as 1 GPU, for the **real** Fast-DDPM model? Both get the same weights
@@ -535,7 +541,109 @@ Both settings gave `PASS`, both ranks had the same total gradient size, and peak
   weighting.
 - This is one set of 8 images, one set of weights, noise and time steps, on one node.
 
-## 8. Status and limits
+## 8. GPU checks 2 and 3: save, resume and score
+This runs the **patched training loop** on 2 L40S, total batch 12: a new run to step 100, a stop, then a resume
+to step 150. A second job then scores the step-150 checkpoint with the **original 1-GPU code**.
+
+```bash
+cd ~/ECE_551_problems_ML/slurm && JID=$(sbatch --parsable ddp_train_check.sh) && echo "training job $JID" && sbatch --dependency=afterok:$JID --export=ALL,DOC=ddp_check_$JID,CKPTS=150,STRIDE=10 eval_checkpoints.sh
+```
+
+The scoring job waits for the training job. If training fails, it stays pending: cancel it with `scancel`. When
+both have left `squeue --me`:
+
+```bash
+cd ~/ECE_551_problems_ML/slurm && cat "$(ls -t ddp-train-*.out | head -1)"
+```
+
+```bash
+cd ~/ECE_551_problems_ML/slurm && cat eval_ddp_check_*.csv
+```
+
+**Result**, training job 1514491 on `easley057` (shortened):
+
+```text
+  PASS  log has steps 1 to 150, once each and in order  (150 step lines)
+  PASS  every logged loss is a finite number
+  PASS  ckpt_100: optimizer has made 100 updates  (found [100])
+  PASS  ckpt_150: optimizer has made 150 updates  (found [150])
+  PASS  ckpt_150: model names start with 'module.'
+  PASS  ckpt_150: EMA names have no 'module.'
+  PASS  weights changed after resuming
+  PASS  ckpt.pth points to ckpt_150.pth  (ckpt_150.pth)
+OVERALL: PASS
+```
+
+| What was seen | Value |
+|---|---|
+| Loss at steps 1, 2, 3 | 71,584, 60,716, 53,186 |
+| Loss at steps 148, 149, 150 | 1,485, 10,834, 1,045 (a batch with an image at time step 0 gives a much larger loss) |
+| Memory per GPU while training | about 22,500 MiB on both, before and after resuming |
+| Score of step 150 on 1 GPU (job 1514492) | PSNR 4.18, SSIM 0.0014 |
+
+**The score is meant to be bad.** Scoring uses the averaged (EMA) weights, and after 150 steps those are still
+about 86% the random starting weights (0.999^150, computed). The score shows only that the 1-GPU code can load
+and run a checkpoint saved by DDP.
+
+The two checkpoints take about 3.4 GB of scratch. Once you have checked the results, you can delete the run
+folder, `~/carc-scratch/fastddpm-exp/logs/ddp_check_<job ID>`.
+
+## 9. Step 5: how fast is it?
+[slurm/ddp_bench.sh](../slurm/ddp_bench.sh) trains 300 steps and takes the **median seconds per step** after
+step 30. Each job does this twice, with `cudnn.benchmark` on and then off.
+
+```bash
+cd ~/ECE_551_problems_ML/slurm && sbatch ddp_bench.sh && sbatch --partition=l40s --gres=gpu:l40s:2 ddp_bench.sh
+```
+
+When both have left `squeue --me`:
+
+```bash
+cd ~/ECE_551_problems_ML/slurm && grep -h RESULT ddp-bench-*.out
+```
+
+| Seconds per step | 1 GPU | `DataParallel`, 2 GPUs, setting off | **DDP, 2 GPUs** | DDP speed-up over 1 GPU |
+|---|---|---|---|---|
+| L40S, total batch 12 | 0.762 | 0.501 | **0.405** | **1.88x** |
+| H100, total batch 16 | 0.342 | 0.268 | **0.191** | **1.79x** |
+
+**Speed-up** is the time on 1 GPU divided by the time on 2; a perfect result would be 2x. The DDP and 1-GPU
+times are with the setting on. Each is one run. Memory, the setting-off times and the limits are in
+[multi_gpu_results.md](multi_gpu_results.md), section 6.
+
+## 10. Step 6: train for real and compare (not yet run)
+[slurm/ddp_train.sh](../slurm/ddp_train.sh) trains with DDP on 2 H100 the same way as the 1-GPU baseline:
+
+| Same as the baseline | Different |
+|---|---|
+| total batch 16, lr 2e-5, 10 uniform time steps, a checkpoint every 25,000 steps, `cudnn.benchmark` on | 8 images on each of 2 GPUs; the image order and random noise |
+
+Submit training to step 25,000, with scoring queued behind it:
+
+```bash
+cd ~/ECE_551_problems_ML/slurm && JID=$(sbatch --parsable ddp_train.sh) && echo "training job $JID" && sbatch --dependency=afterok:$JID --export=ALL,DOC=ddp_bs16_lr2e-5,CKPTS=25000,STRIDE=10 eval_checkpoints.sh
+```
+
+At 0.191 s per step, 25,000 steps take about 80 minutes (computed; start-up and saving not counted). When both
+jobs have finished:
+
+```bash
+cd ~/ECE_551_problems_ML/slurm && cat "$(ls -t ddp-run-*.out | head -1)"
+```
+
+```bash
+cd ~/ECE_551_problems_ML/slurm && cat eval_ddp_bs16_lr2e-5.csv
+```
+
+- **Loss:** the job ends with a table of the average loss in ten blocks of steps, baseline next to DDP. Look for
+  both columns falling together. With DDP the log holds rank 0's 8 images of each step only, so single steps
+  and short stretches are noisier.
+- **Scores:** the baseline had PSNR 21.30 and SSIM 0.505 at step 25,000, and 32.49 and 0.814 at step 100,000.
+  There is one baseline run, so a small gap does not show that one method is better.
+- **To go on to 100,000:** `TOTAL=100000 sbatch ddp_train.sh` resumes the same run. Then score with
+  `CKPTS="50000 75000 100000"`.
+
+## 11. Status and limits
 
 | Item | Status |
 |---|---|
@@ -546,15 +654,12 @@ Both settings gave `PASS`, both ranks had the same total gradient size, and peak
 | `verify_gpus.sh` `SHARING` and `UNCLEAR` verdicts | seen only in a CPU test with a stand-in for the GPU driver |
 | Step 3, login node | **run**, from a copy outside the repo with the same code; output matched the Mac |
 | Step 4: separate patched copy on Easley | **made**; fingerprints match |
-| Step 4: patched training code | tested on CPUs only |
 | GPU check 1: real-model gradient, 2 L40S | **passed** (job 1470943, section 7.1) |
-| GPU check 2: score a checkpoint saved by DDP | not run |
-| GPU check 3: save and resume on GPUs | not run |
-| DDP speed | not measured |
-| 3 or more GPUs, H100, more than one node | not run with these scripts |
+| GPU check 2: score a checkpoint saved by DDP | **passed** (job 1514492, section 8) |
+| GPU check 3: save and resume on GPUs | **passed** (job 1514491, section 8) |
+| Step 5: DDP speed, 2 L40S and 2 H100 | **measured** (jobs 1514516 and 1514515, section 9) |
+| Step 6: long training run and comparison | **not run** |
+| 3 or more GPUs, more than one node | not run |
 
 - Step 2 uses a **tiny model with 64-bit numbers**. It does not show that Fast-DDPM is correct under DDP.
-- **Next:** GPU checks 2 and 3, then time DDP against 2-GPU `DataParallel` with `cudnn.benchmark` off:
-  **0.501 s/step** on L40S (batch 12) and **0.268 s/step** on H100 (batch 16). The code still turns
-  `cudnn.benchmark` on, so DDP needs to be timed with it both on and off
-  ([multi_gpu_results.md](multi_gpu_results.md)).
+- **Speed is not quality.** Until step 6 has run, nothing shows that a model trained with DDP is as good.
