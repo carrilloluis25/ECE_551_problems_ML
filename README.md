@@ -32,6 +32,9 @@ experiments can be replicated by others on the same cluster.
 **Slides:** [Fast-DDPM on Easley](slides/Fast-DDPM_on_Easley.pptx) (PowerPoint,
 28 slides) walks through our runs from a fresh clone to DDP training.
 
+**Tiny DDP example:** [docs/tiny_ddp.md](docs/tiny_ddp.md) is a short, self-contained start on multi-GPU
+training. It runs in minutes on 2 GPUs and checks that DDP computes the same gradient as one GPU.
+
 ## Compute environment
 
 | Item | Value |
@@ -105,6 +108,7 @@ ECE_551_problems_ML/
 │   ├── run_options_and_bounds.md # how to run each kind of task, limits, results so far, baseline plan
 │   ├── multi_gpu_background.md # DataParallel today vs DDP/torchrun: how each works, what DDP adds
 │   ├── multi_gpu_results.md    # measured speed-ups: sharded inference, DataParallel and DDP training, the cudnn.benchmark finding
+│   ├── tiny_ddp.md             # the tiny DDP example: hello test and gradient check on 2 GPUs (scripts/hello_ddp.py, toy_grad_check.py)
 │   ├── ddp_tutorial.md         # DDP steps 1-6: checking GPUs, gradient checks, data splitting, the training patch, timing, training
 │   ├── jupyter_notebooks.md    # the notebooks on Colab and Easley JupyterHub: kernel setup, GPU profiles, problems
 │   ├── easley_pytorch_setup.txt # Jupyter kernels (torch_0, fastddpm), hub GPU profiles, the Colab/hub notebooks, problems
