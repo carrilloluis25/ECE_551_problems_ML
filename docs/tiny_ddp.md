@@ -4,6 +4,9 @@ A small, self-contained example of multi-GPU training with PyTorch DistributedDa
 a few minutes on 2 GPUs and needs no data, no checkpoint and no Fast-DDPM code. Read this first, then see
 how the same idea is applied to the real model in [ddp_tutorial.md](ddp_tutorial.md).
 
+**Slides:** [DDP on a tiny model](../slides/Tiny_DDP_example.pptx) (PowerPoint, 9 slides) walks through
+this page.
+
 **The question it answers:** when 2 GPUs each take half of a batch, is the gradient DDP produces the same
 as the gradient from one GPU with the whole batch?
 

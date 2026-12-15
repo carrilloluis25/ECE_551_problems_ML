@@ -34,6 +34,7 @@ experiments can be replicated by others on the same cluster.
 
 **Tiny DDP example:** [docs/tiny_ddp.md](docs/tiny_ddp.md) is a short, self-contained start on multi-GPU
 training. It runs in minutes on 2 GPUs and checks that DDP computes the same gradient as one GPU.
+Its slides: [DDP on a tiny model](slides/Tiny_DDP_example.pptx) (PowerPoint, 9 slides).
 
 ## Compute environment
 
@@ -99,6 +100,7 @@ the same score on this task.
 ECE_551_problems_ML/
 ├── README.md
 ├── slides/Fast-DDPM_on_Easley.pptx  # slide show of our runs (PowerPoint)
+├── slides/Tiny_DDP_example.pptx     # slides for the tiny DDP example (PowerPoint)
 ├── docs/
 │   ├── ROADMAP.md              # plan, 7-phase HPC roadmap, themes checklist, open decisions
 │   ├── hpc_tutorial.md         # full cluster setup, workflow, troubleshooting log
